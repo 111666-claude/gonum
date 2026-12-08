@@ -25,6 +25,7 @@ const (
 //	C(n,k) = n!/((n-k)!k!)
 //
 // n and k must be non-negative with n >= k, otherwise Binomial will panic.
+// If the result is representable as an int, Binomial is exact.
 // No check is made for overflow.
 func Binomial(n, k int) int {
 	if n < 0 || k < 0 {
@@ -39,9 +40,25 @@ func Binomial(n, k int) int {
 	}
 	b := 1
 	for i := 1; i <= k; i++ {
-		b = (n - k + i) * b / i
+		// Update b to C(n-k+i, i) = b * (n-k+i) / i. Common factors are
+		// cancelled before multiplying so that no intermediate value
+		// exceeds the result of this step, which is at most C(n, k).
+		g := gcd(b, i)
+		b /= g
+		d := i / g
+		g = gcd(n-k+i, d)
+		b *= (n - k + i) / g
 	}
 	return b
+}
+
+// gcd returns the greatest common divisor of a and b for non-negative
+// a and b, not both zero.
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
 }
 
 // GeneralizedBinomial returns the generalized binomial coefficient of (n, k),

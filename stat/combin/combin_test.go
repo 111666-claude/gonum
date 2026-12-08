@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
-	"unsafe"
 
 	"gonum.org/v1/gonum/floats/scalar"
 )
@@ -81,21 +80,34 @@ func TestBinomial(t *testing.T) {
 			t.Errorf("Case %v: Binomial mismatch. Got %v, want %v.", cas, ans, test.ans)
 		}
 	}
+	if strconv.IntSize == 64 {
+		// Binomial(66,33) is the largest binomial coefficient that is
+		// representable in an int64. Its computation overflows int64
+		// intermediates if common factors are not cancelled before
+		// multiplying.
+		const want = 7219428434016265740
+		if got := Binomial(66, 33); got != want {
+			t.Errorf("Binomial(66, 33) mismatch. Got %v, want %v.", got, want)
+		}
+	}
 	var (
-		// Ensure that we have enough space to represent results.
-		// TODO(kortschak): Replace the unsafe.Sizeof(int(0)) expression with
-		// sizeof.Int if https://github.com/golang/go/issues/29982 is
-		// implemented. See also https://github.com/golang/go/issues/40168.
-		n = int(unsafe.Sizeof(int(0))*8 - 3)
-
 		want big.Int
 		got  big.Int
+		max  big.Int
 	)
-	for k := 0; k <= n; k++ {
-		want.Binomial(int64(n), int64(k))
-		got.SetInt64(int64(Binomial(n, k)))
-		if want.Cmp(&got) != 0 {
-			t.Errorf("Case n=%v,k=%v: Binomial mismatch for large n. Got %v, want %v.", n, k, got, want)
+	// Check all k for each n for which the largest binomial coefficient,
+	// C(n, n/2), is representable as an int.
+	max.SetUint64(1<<(strconv.IntSize-1) - 1)
+	for n := 0; ; n++ {
+		if want.Binomial(int64(n), int64(n/2)).Cmp(&max) > 0 {
+			break
+		}
+		for k := 0; k <= n; k++ {
+			want.Binomial(int64(n), int64(k))
+			got.SetInt64(int64(Binomial(n, k)))
+			if want.Cmp(&got) != 0 {
+				t.Errorf("Case n=%v,k=%v: Binomial mismatch for large n. Got %v, want %v.", n, k, &got, &want)
+			}
 		}
 	}
 }
