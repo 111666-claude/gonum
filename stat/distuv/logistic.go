@@ -35,7 +35,29 @@ func (l Logistic) ExKurtosis() float64 {
 // LogProb computes the natural logarithm of the value of the probability
 // density function at x.
 func (l Logistic) LogProb(x float64) float64 {
-	return x - 2*math.Log(math.Exp(x)+1)
+	z := math.Abs((x - l.Mu) / l.S)
+	if z == 0 {
+		// At the mode the density is 1/(4*S), so its logarithm is
+		// -log(4*S). Evaluate the product without overflowing for
+		// extremely large scales.
+		if l.S <= math.MaxFloat64/4 {
+			return -logisticLogScale(4 * l.S)
+		}
+		return -logisticLogScale(l.S) - math.Log(4)
+	}
+	// Use symmetry to avoid overflow in the exponential in either tail.
+	return -z - 2*math.Log1p(math.Exp(-z)) - logisticLogScale(l.S)
+}
+
+// logisticLogScale returns the natural logarithm of the scale s.
+// Subnormal scales are normalized before calling math.Log because the
+// amd64 assembly implementation of math.Log is inaccurate for subnormal
+// arguments. For all normal scales this is exactly math.Log(s).
+func logisticLogScale(s float64) float64 {
+	if s > 0 && s < 0x1p-1022 {
+		return math.Log(s*0x1p52) - 52*math.Ln2
+	}
+	return math.Log(s)
 }
 
 // Mean returns the mean of the probability distribution.
@@ -66,8 +88,19 @@ func (l Logistic) NumParameters() int {
 
 // Prob computes the value of the probability density function at x.
 func (l Logistic) Prob(x float64) float64 {
-	E := math.Exp(-(x - l.Mu) / l.S)
-	return E / (l.S * math.Pow(1+E, 2))
+	z := math.Abs((x - l.Mu) / l.S)
+	e := math.Exp(-z)
+	if e < 0x1p-1022 {
+		// In the tails, apply the scale before the exponential underflows.
+		// Compute the square root of the density to preserve subnormal results.
+		logS := logisticLogScale(l.S)
+		e = math.Exp((-z - logS) / 2)
+		return e * e
+	}
+	// Use symmetry to avoid exponential overflow, and divide by the scale
+	// last so that the denominator cannot overflow for large scales.
+	d := 1 + e
+	return (e / (d * d)) / l.S
 }
 
 // Quantile returns the inverse of the cumulative distribution function.
