@@ -1048,6 +1048,14 @@ func KullbackLeibler(p, q []float64) float64 {
 //
 // The lengths of x and y must be equal. If weights is nil then all of the
 // weights are 1. If weights is not nil, then len(x) must equal len(weights).
+//
+// The computation scales x and y by powers of two before forming sums of
+// squares and products. This keeps the intermediate products within range
+// for finite inputs whose fitted coefficients are representable, so samples
+// that are a large common multiple of a small proportional sample no longer
+// produce NaN slopes from overflow. Power-of-two scaling is exact in
+// floating point, and the coefficients are transformed back to the original
+// scales.
 func LinearRegression(x, y, weights []float64, origin bool) (alpha, beta float64) {
 	if len(x) != len(y) {
 		panic("stat: slice length mismatch")
@@ -1056,6 +1064,79 @@ func LinearRegression(x, y, weights []float64, origin bool) (alpha, beta float64
 		panic("stat: slice length mismatch")
 	}
 
+	// Normalize each variable by a power of two so that every scaled value
+	// has magnitude below 1. Scaling by a power of two is exact, and the
+	// regression coefficients are mapped back to the original scales
+	// below. When both scales are unity (all values already have magnitude
+	// below 1), run the unscaled computation directly to preserve the
+	// original behavior and avoid allocations.
+	ex, ey := regressionScaleExponents(x, y)
+	if ex == 0 && ey == 0 {
+		return linearRegression(x, y, weights, origin)
+	}
+
+	xs := regressionScaledValues(x, ex)
+	ys := regressionScaledValues(y, ey)
+	alpha, beta = linearRegression(xs, ys, weights, origin)
+	if origin {
+		return 0, math.Ldexp(beta, ey-ex)
+	}
+	return math.Ldexp(alpha, ey), math.Ldexp(beta, ey-ex)
+}
+
+// regressionScaleExponents returns the binary exponents ex and ey of the
+// largest absolute values in x and y respectively, such that multiplying
+// each value by 2^-ex (resp. 2^-ey) maps every finite value into the
+// interval (-1, 1). A zero or non-finite sample yields exponent 0.
+func regressionScaleExponents(x, y []float64) (ex, ey int) {
+	var maxX, maxY float64
+	for i := range x {
+		if a := math.Abs(x[i]); a > maxX {
+			maxX = a
+		}
+		if a := math.Abs(y[i]); a > maxY {
+			maxY = a
+		}
+	}
+	// A NaN never replaces the running maximum (the comparison is false).
+	// If the maximum is infinite, the exponent is left at zero so that
+	// scaling is skipped for that variable and the original behavior is
+	// retained for non-finite data.
+	if maxX > 0 && !math.IsInf(maxX, 0) {
+		_, ex = math.Frexp(maxX)
+	}
+	if maxY > 0 && !math.IsInf(maxY, 0) {
+		_, ey = math.Frexp(maxY)
+	}
+	return ex, ey
+}
+
+// regressionScaledValues returns a copy of v with each element multiplied
+// by 2^-e, bringing the sample into (-1, 1). The scale factor is a power
+// of two and its multiplication is exact for representable scaled results.
+// math.Ldexp is used directly only in the extreme subnormal range, where
+// the factor itself would overflow.
+func regressionScaledValues(v []float64, e int) []float64 {
+	shift := -e
+	factor := math.Ldexp(1, shift)
+	scaled := make([]float64, len(v))
+	if math.IsInf(factor, 0) {
+		for i, f := range v {
+			scaled[i] = math.Ldexp(f, shift)
+		}
+		return scaled
+	}
+	for i, f := range v {
+		scaled[i] = f * factor
+	}
+	return scaled
+}
+
+// linearRegression contains the weighted least-squares computation used by
+// LinearRegression. It operates directly on its input slices; callers are
+// responsible for scaling x and y when their magnitudes would make the
+// sums of squares and products overflow.
+func linearRegression(x, y, weights []float64, origin bool) (alpha, beta float64) {
 	w := 1.0
 	if origin {
 		var x2Sum, xySum float64
