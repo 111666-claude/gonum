@@ -203,6 +203,149 @@ func TestCorrelationMatrix(t *testing.T) {
 	}
 }
 
+func TestZeroWeightCovarianceCorrelationMatrix(t *testing.T) {
+	const tol = 1e-14
+	nan := math.NaN()
+
+	for i, test := range []struct {
+		data     *mat.Dense
+		weights  []float64
+		filtered *mat.Dense
+		fweights []float64
+	}{
+		{
+			// Two columns: the zero-weight row carries a NaN.
+			data: mat.NewDense(3, 2, []float64{
+				1, 1,
+				nan, 99,
+				3, 3,
+			}),
+			weights: []float64{1, 0, 1},
+			filtered: mat.NewDense(2, 2, []float64{
+				1, 1,
+				3, 3,
+			}),
+			fweights: []float64{1, 1},
+		},
+		{
+			// Three columns with NaNs spread over several zero-weight rows.
+			data: mat.NewDense(5, 3, []float64{
+				1, 4, 2,
+				nan, 99, nan,
+				3, 8, 6,
+				7, nan, 10,
+				5, 6, 4,
+			}),
+			weights: []float64{1, 0, 2, 0, 1},
+			filtered: mat.NewDense(3, 3, []float64{
+				1, 4, 2,
+				3, 8, 6,
+				5, 6, 4,
+			}),
+			fweights: []float64{1, 2, 1},
+		},
+	} {
+		// Keep copies to verify input and weights invariance.
+		raw := test.data.RawMatrix()
+		dataCopy := make([]float64, len(raw.Data))
+		copy(dataCopy, raw.Data)
+		weightsCopy := make([]float64, len(test.weights))
+		copy(weightsCopy, test.weights)
+
+		var cov, covFiltered mat.SymDense
+		CovarianceMatrix(&cov, test.data, test.weights)
+		CovarianceMatrix(&covFiltered, test.filtered, test.fweights)
+		if !mat.EqualApprox(&cov, &covFiltered, tol) {
+			t.Errorf("%d: covariance matrix %v does not match filtered %v", i, mat.Formatted(&cov), mat.Formatted(&covFiltered))
+		}
+
+		var corr, corrFiltered mat.SymDense
+		CorrelationMatrix(&corr, test.data, test.weights)
+		CorrelationMatrix(&corrFiltered, test.filtered, test.fweights)
+		if !mat.EqualApprox(&corr, &corrFiltered, tol) {
+			t.Errorf("%d: correlation matrix %v does not match filtered %v", i, mat.Formatted(&corr), mat.Formatted(&corrFiltered))
+		}
+
+		// The matrix results must agree with the scalar functions
+		// column by column.
+		_, cols := test.data.Dims()
+		for ci := 0; ci < cols; ci++ {
+			for cj := 0; cj < cols; cj++ {
+				xv := mat.Col(nil, ci, test.data)
+				yv := mat.Col(nil, cj, test.data)
+				got, want := cov.At(ci, cj), Covariance(xv, yv, test.weights)
+				if !(math.IsNaN(got) && math.IsNaN(want)) && math.Abs(got-want) > tol {
+					t.Errorf("%d: covariance at (%d,%d): got %v, want %v", i, ci, cj, got, want)
+				}
+				got, want = corr.At(ci, cj), Correlation(xv, yv, test.weights)
+				if !(math.IsNaN(got) && math.IsNaN(want)) && math.Abs(got-want) > tol {
+					t.Errorf("%d: correlation at (%d,%d): got %v, want %v", i, ci, cj, got, want)
+				}
+			}
+		}
+
+		// floats.Equal is not NaN-aware, so compare the data explicitly.
+		for k, got := range raw.Data {
+			want := dataCopy[k]
+			if got != want && !(math.IsNaN(got) && math.IsNaN(want)) {
+				t.Errorf("%d: data was modified during execution at %d: got %v, want %v", i, k, got, want)
+			}
+		}
+		if !floats.Equal(weightsCopy, test.weights) {
+			t.Errorf("%d: weights was modified during execution", i)
+		}
+	}
+
+	// The two-column headline case: covariance all 2, correlation all 1.
+	data := mat.NewDense(3, 2, []float64{
+		1, 1,
+		nan, 99,
+		3, 3,
+	})
+	w := []float64{1, 0, 1}
+	var cov mat.SymDense
+	CovarianceMatrix(&cov, data, w)
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 2; j++ {
+			if cov.At(i, j) != 2 {
+				t.Errorf("covariance (%d,%d): got %v, want 2", i, j, cov.At(i, j))
+			}
+		}
+	}
+	var corr mat.SymDense
+	CorrelationMatrix(&corr, data, w)
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 2; j++ {
+			if math.Abs(corr.At(i, j)-1) > tol {
+				t.Errorf("correlation (%d,%d): got %v, want 1", i, j, corr.At(i, j))
+			}
+		}
+	}
+
+	// NaN in a positively weighted row still propagates as NaN. Compare
+	// against the scalar function, which must also return NaN for entries
+	// involving the NaN-containing column while the other column stays finite.
+	positiveW := []float64{1, 1, 1}
+	var covNaN mat.SymDense
+	CovarianceMatrix(&covNaN, data, positiveW)
+	rows, cols := data.Dims()
+	for i := 0; i < cols; i++ {
+		for j := 0; j < cols; j++ {
+			xv := mat.Col(nil, i, data)
+			yv := mat.Col(nil, j, data)
+			want := Covariance(xv, yv, positiveW)
+			got := covNaN.At(i, j)
+			if math.IsNaN(want) {
+				if !math.IsNaN(got) {
+					t.Errorf("positive-weight NaN covariance (%d,%d): got %v, want NaN", i, j, got)
+				}
+			} else if math.Abs(got-want) > tol {
+				t.Errorf("positive-weight covariance (%d,%d) over %d rows: got %v, want %v", i, j, rows, got, want)
+			}
+		}
+	}
+}
+
 func TestCorrCov(t *testing.T) {
 	// test both Cov2Corr and Cov2Corr
 	for i, test := range []struct {

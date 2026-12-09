@@ -442,6 +442,7 @@ func CircularMean(x, weights []float64) float64 {
 //
 // The lengths of x and y must be equal. If weights is nil then all of the
 // weights are 1. If weights is not nil, then len(x) must equal len(weights).
+// Samples with a weight of zero are ignored, including any NaN they contain.
 func Correlation(x, y, weights []float64) float64 {
 	// This is a two-pass corrected implementation. It is an adaptation of the
 	// algorithm used in the MeanVariance function, which applies a correction
@@ -483,6 +484,9 @@ func Correlation(x, y, weights []float64) float64 {
 	var sumWeights float64
 	for i, xv := range x {
 		w := weights[i]
+		if w == 0 {
+			continue
+		}
 		yv := y[i]
 		xd := xv - xu
 		wxd := w * xd
@@ -564,6 +568,7 @@ func Kendall(x, y, weights []float64) float64 {
 //
 // The lengths of x and y must be equal. If weights is nil then all of the
 // weights are 1. If weights is not nil, then len(x) must equal len(weights).
+// Samples with a weight of zero are ignored, including any NaN they contain.
 func Covariance(x, y, weights []float64) float64 {
 	// This is a two-pass corrected implementation. It is an adaptation of the
 	// algorithm used in the MeanVariance function, which applies a correction
@@ -605,6 +610,9 @@ func covarianceMeans(x, y, weights []float64, xu, yu float64) float64 {
 
 	for i, xv := range x {
 		w := weights[i]
+		if w == 0 {
+			continue
+		}
 		yv := y[i]
 		wxd := w * (xv - xu)
 		yd := (yv - yu)
@@ -1189,7 +1197,8 @@ func RNoughtSquared(x, y, weights []float64, beta float64) float64 {
 //	sum_i {w_i * x_i} / sum_i {w_i}
 //
 // If weights is nil then all of the weights are 1. If weights is not nil, then
-// len(x) must equal len(weights).
+// len(x) must equal len(weights). Elements with a weight of zero are ignored,
+// including any NaN they contain.
 func Mean(x, weights []float64) float64 {
 	if weights == nil {
 		return floats.Sum(x) / float64(len(x))
@@ -1202,6 +1211,9 @@ func Mean(x, weights []float64) float64 {
 		sumWeights float64
 	)
 	for i, w := range weights {
+		if w == 0 {
+			continue
+		}
 		sumValues += w * x[i]
 		sumWeights += w
 	}

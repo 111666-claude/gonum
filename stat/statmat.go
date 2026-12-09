@@ -17,7 +17,8 @@ import (
 //
 // If weights is not nil the weighted covariance of x is calculated. weights
 // must have length equal to the number of rows in input data matrix and
-// must not contain negative elements.
+// must not contain negative elements. Rows with a weight of zero are
+// ignored, including any NaN they contain.
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
@@ -51,6 +52,17 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 		return
 	}
 
+	// Drop zero-weight rows. Rows containing NaN would otherwise
+	// contaminate the result when multiplied by the zero weight, since
+	// 0 * NaN is NaN. The mean above already ignored those rows.
+	for i, w := range weights {
+		if w == 0 {
+			for j := 0; j < c; j++ {
+				xt.Set(j, i, 0)
+			}
+		}
+	}
+
 	// Multiply by the sqrt of the weights, so that multiplication is symmetric.
 	sqrtwts := make([]float64, r)
 	for i, w := range weights {
@@ -75,7 +87,8 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 //
 // If weights is not nil the weighted correlation of x is calculated. weights
 // must have length equal to the number of rows in input data matrix and
-// must not contain negative elements.
+// must not contain negative elements. Rows with a weight of zero are
+// ignored, including any NaN they contain.
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CorrelationMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {

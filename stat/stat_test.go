@@ -288,6 +288,66 @@ func TestCovariance(t *testing.T) {
 
 }
 
+func TestZeroWeightCovarianceCorrelation(t *testing.T) {
+	const tol = 1e-14
+	nan := math.NaN()
+
+	// equalOrNaN fails on any unexpected NaN and otherwise compares within tol.
+	equalOrNaN := func(got, want float64) bool {
+		if math.IsNaN(got) || math.IsNaN(want) {
+			return math.IsNaN(got) && math.IsNaN(want)
+		}
+		return math.Abs(got-want) <= tol
+	}
+
+	// Rows with zero weight must be ignored entirely, including any NaN
+	// they contain, so the result matches dropping those rows.
+	x := []float64{1, nan, 3}
+	y := []float64{1, 99, 3}
+	w := []float64{1, 0, 1}
+
+	// Equivalent data with the zero-weight row removed.
+	fx := []float64{1, 3}
+	fy := []float64{1, 3}
+	fw := []float64{1, 1}
+
+	cov := Covariance(x, y, w)
+	covFiltered := Covariance(fx, fy, fw)
+	if !equalOrNaN(cov, 2) || !equalOrNaN(cov, covFiltered) {
+		t.Errorf("Covariance zero-weight: got %v, want 2 (filtered %v)", cov, covFiltered)
+	}
+
+	corr := Correlation(x, y, w)
+	corrFiltered := Correlation(fx, fy, fw)
+	if !equalOrNaN(corr, 1) || !equalOrNaN(corr, corrFiltered) {
+		t.Errorf("Correlation zero-weight: got %v, want 1 (filtered %v)", corr, corrFiltered)
+	}
+
+	// A zero-weight NaN must not hide a valid but non-perfect relation.
+	y2 := []float64{1, 99, 6}
+	fy2 := []float64{1, 6}
+	if got, want := Covariance(x, y2, w), Covariance(fx, fy2, fw); !equalOrNaN(got, want) {
+		t.Errorf("Covariance zero-weight non-constant: got %v, want %v", got, want)
+	}
+	if got, want := Correlation(x, y2, w), Correlation(fx, fy2, fw); !equalOrNaN(got, want) {
+		t.Errorf("Correlation zero-weight non-constant: got %v, want %v", got, want)
+	}
+
+	// NaN in a positively weighted sample stays NaN; it is not masked.
+	positiveW := []float64{1, 1, 1}
+	if c := Covariance(x, y, positiveW); !math.IsNaN(c) {
+		t.Errorf("Covariance positive-weight NaN: got %v, want NaN", c)
+	}
+	if c := Correlation(x, y, positiveW); !math.IsNaN(c) {
+		t.Errorf("Correlation positive-weight NaN: got %v, want NaN", c)
+	}
+
+	// Inputs must not be modified.
+	if !math.IsNaN(x[1]) || y[1] != 99 {
+		t.Errorf("input data modified: x=%v y=%v", x, y)
+	}
+}
+
 func TestCrossEntropy(t *testing.T) {
 	for i, test := range []struct {
 		p   []float64
