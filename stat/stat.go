@@ -442,6 +442,9 @@ func CircularMean(x, weights []float64) float64 {
 //
 // The lengths of x and y must be equal. If weights is nil then all of the
 // weights are 1. If weights is not nil, then len(x) must equal len(weights).
+// Observations with zero weight are ignored, including any NaN or infinite
+// values they may contain; observations with non-zero weight still propagate
+// non-finite values as usual.
 func Correlation(x, y, weights []float64) float64 {
 	// This is a two-pass corrected implementation. It is an adaptation of the
 	// algorithm used in the MeanVariance function, which applies a correction
@@ -450,8 +453,8 @@ func Correlation(x, y, weights []float64) float64 {
 	if len(x) != len(y) {
 		panic("stat: slice length mismatch")
 	}
-	xu := Mean(x, weights)
-	yu := Mean(y, weights)
+	xu := meanIgnoringZeroWeights(x, weights)
+	yu := meanIgnoringZeroWeights(y, weights)
 	var (
 		sxx           float64
 		syy           float64
@@ -483,6 +486,11 @@ func Correlation(x, y, weights []float64) float64 {
 	var sumWeights float64
 	for i, xv := range x {
 		w := weights[i]
+		if w == 0 {
+			// Ignore observations with zero weight, including any NaN or
+			// infinite values they may contain.
+			continue
+		}
 		yv := y[i]
 		xd := xv - xu
 		wxd := w * xd
@@ -564,6 +572,9 @@ func Kendall(x, y, weights []float64) float64 {
 //
 // The lengths of x and y must be equal. If weights is nil then all of the
 // weights are 1. If weights is not nil, then len(x) must equal len(weights).
+// Observations with zero weight are ignored, including any NaN or infinite
+// values they may contain; observations with non-zero weight still propagate
+// non-finite values as usual.
 func Covariance(x, y, weights []float64) float64 {
 	// This is a two-pass corrected implementation. It is an adaptation of the
 	// algorithm used in the MeanVariance function, which applies a correction
@@ -572,8 +583,8 @@ func Covariance(x, y, weights []float64) float64 {
 	if len(x) != len(y) {
 		panic("stat: slice length mismatch")
 	}
-	xu := Mean(x, weights)
-	yu := Mean(y, weights)
+	xu := meanIgnoringZeroWeights(x, weights)
+	yu := meanIgnoringZeroWeights(y, weights)
 	return covarianceMeans(x, y, weights, xu, yu)
 }
 
@@ -605,6 +616,11 @@ func covarianceMeans(x, y, weights []float64, xu, yu float64) float64 {
 
 	for i, xv := range x {
 		w := weights[i]
+		if w == 0 {
+			// Ignore observations with zero weight, including any NaN or
+			// infinite values they may contain.
+			continue
+		}
 		yv := y[i]
 		wxd := w * (xv - xu)
 		yd := (yv - yu)
@@ -1202,6 +1218,35 @@ func Mean(x, weights []float64) float64 {
 		sumWeights float64
 	)
 	for i, w := range weights {
+		sumValues += w * x[i]
+		sumWeights += w
+	}
+	return sumValues / sumWeights
+}
+
+// meanIgnoringZeroWeights computes the weighted mean of the data set, ignoring
+// observations with zero weight. Unlike Mean, values with zero weight do not
+// contribute to the result even when they are NaN or infinite.
+//
+//	sum_{i: w_i != 0} {w_i * x_i} / sum_{i: w_i != 0} {w_i}
+//
+// If weights is nil then all of the weights are 1. If weights is not nil, then
+// len(x) must equal len(weights).
+func meanIgnoringZeroWeights(x, weights []float64) float64 {
+	if weights == nil {
+		return floats.Sum(x) / float64(len(x))
+	}
+	if len(x) != len(weights) {
+		panic("stat: slice length mismatch")
+	}
+	var (
+		sumValues  float64
+		sumWeights float64
+	)
+	for i, w := range weights {
+		if w == 0 {
+			continue
+		}
 		sumValues += w * x[i]
 		sumWeights += w
 	}

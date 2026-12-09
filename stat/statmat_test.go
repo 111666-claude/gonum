@@ -203,6 +203,135 @@ func TestCorrelationMatrix(t *testing.T) {
 	}
 }
 
+func TestCovarianceCorrelationMatrixZeroWeight(t *testing.T) {
+	const tol = 1e-14
+
+	// A zero-weight row containing NaN values must be ignored entirely.
+	data := mat.NewDense(3, 2, []float64{
+		1, 1,
+		math.NaN(), 99,
+		3, 3,
+	})
+	weights := []float64{1, 0, 1}
+
+	// The same data with the zero-weight row removed.
+	filtered := mat.NewDense(2, 2, []float64{
+		1, 1,
+		3, 3,
+	})
+	filteredWeights := []float64{1, 1}
+
+	var cov, covFiltered mat.SymDense
+	CovarianceMatrix(&cov, data, weights)
+	CovarianceMatrix(&covFiltered, filtered, filteredWeights)
+	if !mat.EqualApprox(&cov, &covFiltered, tol) {
+		t.Errorf("CovarianceMatrix with zero-weight NaN row:\ngot %v\nwant %v", &cov, &covFiltered)
+	}
+	for i := 0; i < cov.SymmetricDim(); i++ {
+		for j := 0; j < cov.SymmetricDim(); j++ {
+			if got := cov.At(i, j); math.Abs(got-2) > tol {
+				t.Errorf("CovarianceMatrix at (%d, %d): got %v, want 2", i, j, got)
+			}
+		}
+	}
+
+	var corr, corrFiltered mat.SymDense
+	CorrelationMatrix(&corr, data, weights)
+	CorrelationMatrix(&corrFiltered, filtered, filteredWeights)
+	if !mat.EqualApprox(&corr, &corrFiltered, tol) {
+		t.Errorf("CorrelationMatrix with zero-weight NaN row:\ngot %v\nwant %v", &corr, &corrFiltered)
+	}
+	for i := 0; i < corr.SymmetricDim(); i++ {
+		for j := 0; j < corr.SymmetricDim(); j++ {
+			if got := corr.At(i, j); math.Abs(got-1) > tol {
+				t.Errorf("CorrelationMatrix at (%d, %d): got %v, want 1", i, j, got)
+			}
+		}
+	}
+
+	// Multiple zero-weight rows and multiple columns, including NaN in some
+	// but not all columns of a zero-weight row.
+	data = mat.NewDense(5, 3, []float64{
+		1, math.NaN(), 5,
+		2, 2, 4,
+		3, 3, 3,
+		math.NaN(), math.NaN(), math.NaN(),
+		4, 4, 2,
+	})
+	weights = []float64{0, 1, 1.5, 0, 2}
+
+	filtered = mat.NewDense(3, 3, []float64{
+		2, 2, 4,
+		3, 3, 3,
+		4, 4, 2,
+	})
+	filteredWeights = []float64{1, 1.5, 2}
+
+	var cov2, cov2Filtered mat.SymDense
+	CovarianceMatrix(&cov2, data, weights)
+	CovarianceMatrix(&cov2Filtered, filtered, filteredWeights)
+	if !mat.EqualApprox(&cov2, &cov2Filtered, tol) {
+		t.Errorf("CovarianceMatrix with multiple zero-weight rows:\ngot %v\nwant %v", &cov2, &cov2Filtered)
+	}
+
+	var corr2, corr2Filtered mat.SymDense
+	CorrelationMatrix(&corr2, data, weights)
+	CorrelationMatrix(&corr2Filtered, filtered, filteredWeights)
+	if !mat.EqualApprox(&corr2, &corr2Filtered, tol) {
+		t.Errorf("CorrelationMatrix with multiple zero-weight rows:\ngot %v\nwant %v", &corr2, &corr2Filtered)
+	}
+
+	// The matrix results must agree with the scalar functions.
+	x := mat.Col(nil, 0, data)
+	y := mat.Col(nil, 1, data)
+	if got, want := Covariance(x, y, weights), cov2.At(0, 1); math.Abs(got-want) > tol {
+		t.Errorf("CovarianceMatrix does not match Covariance: got %v, want %v", got, want)
+	}
+	if got, want := Correlation(x, y, weights), corr2.At(0, 1); math.Abs(got-want) > tol {
+		t.Errorf("CorrelationMatrix does not match Correlation: got %v, want %v", got, want)
+	}
+
+	// Positive-weight NaN must still poison the result.
+	data = mat.NewDense(3, 2, []float64{
+		1, 1,
+		math.NaN(), 99,
+		3, 3,
+	})
+	weights = []float64{1, 2, 1}
+	var covNaN mat.SymDense
+	CovarianceMatrix(&covNaN, data, weights)
+	if v := covNaN.At(0, 0); !math.IsNaN(v) {
+		t.Errorf("CovarianceMatrix with positive-weight NaN: got %v, want NaN", v)
+	}
+
+	// Neither data nor weights may be modified.
+	data = mat.NewDense(3, 2, []float64{
+		1, 1,
+		math.NaN(), 99,
+		3, 3,
+	})
+	weights = []float64{1, 0, 1}
+	r := data.RawMatrix()
+	d := append([]float64(nil), r.Data...)
+	w := append([]float64(nil), weights...)
+
+	CovarianceMatrix(new(mat.SymDense), data, weights)
+	CorrelationMatrix(new(mat.SymDense), data, weights)
+
+	for i, v := range r.Data {
+		if math.IsNaN(d[i]) {
+			if !math.IsNaN(v) {
+				t.Errorf("data[%d] modified during execution", i)
+			}
+		} else if v != d[i] {
+			t.Errorf("data[%d] modified during execution", i)
+		}
+	}
+	if !floats.Equal(w, weights) {
+		t.Errorf("weights modified during execution")
+	}
+}
+
 func TestCorrCov(t *testing.T) {
 	// test both Cov2Corr and Cov2Corr
 	for i, test := range []struct {

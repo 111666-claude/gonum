@@ -288,6 +288,128 @@ func TestCovariance(t *testing.T) {
 
 }
 
+func TestCovarianceCorrelationZeroWeight(t *testing.T) {
+	// Zero-weight observations must be ignored entirely, including NaN values.
+	x := []float64{1, math.NaN(), 3}
+	y := []float64{1, 99, 3}
+	w := []float64{1, 0, 1}
+
+	for _, test := range []struct {
+		name string
+		f    func(x, y, weights []float64) float64
+	}{
+		{"Covariance", Covariance},
+		{"Correlation", Correlation},
+	} {
+		if got := test.f(x, y, w); math.IsNaN(got) {
+			t.Errorf("%s with zero-weight NaN: got NaN, want result that ignores the zero-weight observation", test.name)
+		}
+	}
+
+	if got, want := Covariance(x, y, w), 2.0; math.Abs(got-want) > 1e-14 {
+		t.Errorf("Covariance with zero-weight NaN: got %v, want %v", got, want)
+	}
+	if got, want := Correlation(x, y, w), 1.0; math.Abs(got-want) > 1e-14 {
+		t.Errorf("Correlation with zero-weight NaN: got %v, want %v", got, want)
+	}
+
+	// Results must match those with the zero-weight observation removed.
+	xf := []float64{1, 3}
+	yf := []float64{1, 3}
+	wf := []float64{1, 1}
+	if got, want := Covariance(x, y, w), Covariance(xf, yf, wf); got != want {
+		t.Errorf("Covariance differs from filtered result: got %v, want %v", got, want)
+	}
+	if got, want := Correlation(x, y, w), Correlation(xf, yf, wf); got != want {
+		t.Errorf("Correlation differs from filtered result: got %v, want %v", got, want)
+	}
+
+	// Multiple zero-weight rows, with NaN in either or both variables.
+	for i, test := range []struct {
+		x, y, w []float64
+	}{
+		{
+			x: []float64{math.NaN(), 2, 4, math.NaN()},
+			y: []float64{math.NaN(), 2, 4, 7},
+			w: []float64{0, 1, 2, 0},
+		},
+		{
+			x: []float64{1, 2, 3, math.NaN()},
+			y: []float64{1, 2, 3, math.NaN()},
+			w: []float64{1, 1.5, 1, 0},
+		},
+	} {
+		xw := make([]float64, 0, len(test.x))
+		yw := make([]float64, 0, len(test.y))
+		ww := make([]float64, 0, len(test.w))
+		for j, wt := range test.w {
+			if wt != 0 {
+				xw = append(xw, test.x[j])
+				yw = append(yw, test.y[j])
+				ww = append(ww, wt)
+			}
+		}
+		if got, want := Covariance(test.x, test.y, test.w), Covariance(xw, yw, ww); math.Abs(got-want) > 1e-14 {
+			t.Errorf("%d: Covariance differs from filtered result: got %v, want %v", i, got, want)
+		}
+		if got, want := Correlation(test.x, test.y, test.w), Correlation(xw, yw, ww); math.Abs(got-want) > 1e-14 {
+			t.Errorf("%d: Correlation differs from filtered result: got %v, want %v", i, got, want)
+		}
+	}
+
+	// NaN with positive weight must still poison the result.
+	xn := []float64{1, math.NaN(), 3}
+	yn := []float64{1, 99, 3}
+	wn := []float64{1, 2, 1}
+	if got := Covariance(xn, yn, wn); math.IsNaN(got) {
+		// Correct.
+	} else {
+		t.Errorf("Covariance with positive-weight NaN: got %v, want NaN", got)
+	}
+	if got := Correlation(xn, yn, wn); math.IsNaN(got) {
+		// Correct.
+	} else {
+		t.Errorf("Correlation with positive-weight NaN: got %v, want NaN", got)
+	}
+}
+
+// TestCovarianceCorrelationZeroWeightInvariance checks that zero-weight
+// observations do not modify either inputs or weights.
+func TestZeroWeightInputInvariance(t *testing.T) {
+	x := []float64{1, math.NaN(), 3}
+	y := []float64{1, 99, 3}
+	w := []float64{1, 0, 1}
+	xCopy := append([]float64(nil), x...)
+	yCopy := append([]float64(nil), y...)
+	wCopy := append([]float64(nil), w...)
+
+	_ = Covariance(x, y, w)
+	_ = Correlation(x, y, w)
+
+	for _, test := range []struct {
+		name       string
+		input, ref []float64
+	}{
+		{"x", x, xCopy},
+		{"y", y, yCopy},
+		{"weights", w, wCopy},
+	} {
+		if len(test.input) != len(test.ref) {
+			t.Errorf("%s changed length", test.name)
+			continue
+		}
+		for i := range test.input {
+			if math.IsNaN(test.ref[i]) {
+				if !math.IsNaN(test.input[i]) {
+					t.Errorf("%s[%d] modified during execution", test.name, i)
+				}
+			} else if test.input[i] != test.ref[i] {
+				t.Errorf("%s[%d] modified during execution", test.name, i)
+			}
+		}
+	}
+}
+
 func TestCrossEntropy(t *testing.T) {
 	for i, test := range []struct {
 		p   []float64

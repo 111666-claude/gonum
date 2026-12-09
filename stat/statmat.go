@@ -17,7 +17,8 @@ import (
 //
 // If weights is not nil the weighted covariance of x is calculated. weights
 // must have length equal to the number of rows in input data matrix and
-// must not contain negative elements.
+// must not contain negative elements. Rows with zero weight are ignored,
+// including any NaN or infinite values they may contain.
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
@@ -40,7 +41,7 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 		v := xt.RawRowView(i)
 		// This will panic with ErrShape if len(weights) != len(v), so
 		// we don't have to check the size later.
-		mean := Mean(v, weights)
+		mean := meanIgnoringZeroWeights(v, weights)
 		floats.AddConst(-mean, v)
 	}
 
@@ -53,16 +54,25 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 
 	// Multiply by the sqrt of the weights, so that multiplication is symmetric.
 	sqrtwts := make([]float64, r)
+	var zeroWeightRows []int
 	for i, w := range weights {
 		if w < 0 {
 			panic("stat: negative covariance matrix weights")
 		}
 		sqrtwts[i] = math.Sqrt(w)
+		if w == 0 {
+			zeroWeightRows = append(zeroWeightRows, i)
+		}
 	}
 	// Weight the rows.
 	for i := 0; i < c; i++ {
 		v := xt.RawRowView(i)
 		floats.Mul(v, sqrtwts)
+		// Zero-weight observations are ignored entirely, including any NaN or
+		// infinite values they may contain.
+		for _, j := range zeroWeightRows {
+			v[j] = 0
+		}
 	}
 
 	// Calculate the normalization factor
@@ -75,7 +85,8 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 //
 // If weights is not nil the weighted correlation of x is calculated. weights
 // must have length equal to the number of rows in input data matrix and
-// must not contain negative elements.
+// must not contain negative elements. Rows with zero weight are ignored,
+// including any NaN or infinite values they may contain.
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CorrelationMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
