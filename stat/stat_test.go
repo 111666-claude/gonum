@@ -994,6 +994,157 @@ func TestLinearRegression(t *testing.T) {
 	}
 }
 
+func TestLinearRegressionExtremeValues(t *testing.T) {
+	for _, test := range []struct {
+		name string
+
+		x, y    []float64
+		weights []float64
+		origin  bool
+
+		alpha float64
+		beta  float64
+	}{
+		{
+			name:  "large scale",
+			x:     []float64{1e200, 2e200},
+			y:     []float64{2e200, 4e200},
+			alpha: 0,
+			beta:  2,
+		},
+		{
+			name:   "large scale through origin",
+			x:      []float64{1e200, 2e200},
+			y:      []float64{2e200, 4e200},
+			origin: true,
+			alpha:  0,
+			beta:   2,
+		},
+		{
+			name:    "large scale weighted mixed signs",
+			x:       []float64{-1e200, 1e200},
+			y:       []float64{-2e200, 2e200},
+			weights: []float64{1, 3},
+			alpha:   0,
+			beta:    2,
+		},
+		{
+			name:    "large scale weighted mixed signs through origin",
+			x:       []float64{-1e200, 1e200},
+			y:       []float64{-2e200, 2e200},
+			weights: []float64{1, 3},
+			origin:  true,
+			alpha:   0,
+			beta:    2,
+		},
+		{
+			name:  "small scale",
+			x:     []float64{1e-200, 2e-200},
+			y:     []float64{2e-200, 4e-200},
+			alpha: 0,
+			beta:  2,
+		},
+		{
+			name:   "small scale through origin",
+			x:      []float64{1e-200, 2e-200},
+			y:      []float64{2e-200, 4e-200},
+			origin: true,
+			alpha:  0,
+			beta:   2,
+		},
+	} {
+		alpha, beta := LinearRegression(test.x, test.y, test.weights, test.origin)
+		if !scalar.EqualWithinAbsOrRel(alpha, test.alpha, 1e-12, 1e-12) {
+			t.Errorf("%s: unexpected alpha estimate: want:%v got:%v", test.name, test.alpha, alpha)
+		}
+		if !scalar.EqualWithinAbsOrRel(beta, test.beta, 1e-12, 1e-12) {
+			t.Errorf("%s: unexpected beta estimate: want:%v got:%v", test.name, test.beta, beta)
+		}
+	}
+}
+
+// TestLinearRegressionScaleInvariance checks that scaling the data does not
+// change the slope, and leaves the fit otherwise equivalent up to the scaling.
+func TestLinearRegressionScaleInvariance(t *testing.T) {
+	x := []float64{-3, -1, 2, 5, 7}
+	y := []float64{-7, 1, 3, 13, 15}
+	weights := []float64{1, 2, 3, 4, 5}
+
+	for _, origin := range []bool{false, true} {
+		wantAlpha, wantBeta := LinearRegression(x, y, weights, origin)
+		for _, scale := range []float64{1e-150, 1e-75, 1e75, 1e150} {
+			xs := make([]float64, len(x))
+			for i, v := range x {
+				xs[i] = v * scale
+			}
+			ys := make([]float64, len(y))
+			for i, v := range y {
+				ys[i] = v * scale
+			}
+			alpha, beta := LinearRegression(xs, ys, weights, origin)
+			if !scalar.EqualWithinAbsOrRel(beta, wantBeta, 1e-12, 1e-12) {
+				t.Errorf("origin=%v scale=%v: unexpected beta estimate: want:%v got:%v", origin, scale, wantBeta, beta)
+			}
+			if origin {
+				if alpha != 0 {
+					t.Errorf("origin=%v scale=%v: unexpected non-zero alpha: %v", origin, scale, alpha)
+				}
+				continue
+			}
+			if !scalar.EqualWithinAbsOrRel(alpha/scale, wantAlpha, 1e-12, 1e-12) {
+				t.Errorf("origin=%v scale=%v: unexpected alpha estimate: want:%v got:%v", origin, scale, wantAlpha, alpha/scale)
+			}
+		}
+	}
+}
+
+// TestLinearRegressionWeightScaleInvariance checks that multiplying all of the
+// weights by a common factor leaves the fit unchanged.
+func TestLinearRegressionWeightScaleInvariance(t *testing.T) {
+	x := []float64{-3, -1, 2, 5, 7}
+	y := []float64{-7, 1, 3, 13, 15}
+	weights := []float64{1, 2, 3, 4, 5}
+
+	for _, origin := range []bool{false, true} {
+		wantAlpha, wantBeta := LinearRegression(x, y, weights, origin)
+		for _, scale := range []float64{1e-150, 1e-75, 1e75, 1e150} {
+			ws := make([]float64, len(weights))
+			for i, v := range weights {
+				ws[i] = v * scale
+			}
+			alpha, beta := LinearRegression(x, y, ws, origin)
+			if !scalar.EqualWithinAbsOrRel(beta, wantBeta, 1e-12, 1e-12) {
+				t.Errorf("origin=%v scale=%v: unexpected beta estimate: want:%v got:%v", origin, scale, wantBeta, beta)
+			}
+			if !scalar.EqualWithinAbsOrRel(alpha, wantAlpha, 1e-12, 1e-12) {
+				t.Errorf("origin=%v scale=%v: unexpected alpha estimate: want:%v got:%v", origin, scale, wantAlpha, alpha)
+			}
+		}
+	}
+}
+
+func TestLinearRegressionDoesNotModifyInput(t *testing.T) {
+	x := []float64{1e200, 2e200, 3e200}
+	y := []float64{2e200, 5e200, 7e200}
+	weights := []float64{1, 2, 3}
+
+	LinearRegression(x, y, weights, false)
+	LinearRegression(x, y, weights, true)
+
+	wantX := []float64{1e200, 2e200, 3e200}
+	wantY := []float64{2e200, 5e200, 7e200}
+	wantWeights := []float64{1, 2, 3}
+	if !floats.Equal(x, wantX) {
+		t.Errorf("x modified: want:%v got:%v", wantX, x)
+	}
+	if !floats.Equal(y, wantY) {
+		t.Errorf("y modified: want:%v got:%v", wantY, y)
+	}
+	if !floats.Equal(weights, wantWeights) {
+		t.Errorf("weights modified: want:%v got:%v", wantWeights, weights)
+	}
+}
+
 func BenchmarkLinearRegression(b *testing.B) {
 	rnd := rand.New(rand.NewPCG(1, 1))
 	slope, offset := 2.0, 3.0

@@ -1056,6 +1056,54 @@ func LinearRegression(x, y, weights []float64, origin bool) (alpha, beta float64
 		panic("stat: slice length mismatch")
 	}
 
+	// Scale the axes when their magnitudes would cause avoidable overflow
+	// (or underflow) in the squared and cross terms below. Scaling each axis
+	// separately leaves the slope unchanged up to the known scale ratio, and
+	// data of ordinary magnitude follow the original computation exactly.
+	// The weights are only a relative measure of importance, so scaling them
+	// leaves the fit unchanged and keeps their products and sums in range.
+	sx := regressionScale(x)
+	sy := regressionScale(y)
+	sw := regressionScale(weights)
+	if sx == 1 && sy == 1 && sw == 1 {
+		return linearRegression(x, y, weights, origin)
+	}
+
+	if sx != 1 {
+		xs := make([]float64, len(x))
+		for i, v := range x {
+			xs[i] = v / sx
+		}
+		x = xs
+	}
+	if sy != 1 {
+		ys := make([]float64, len(y))
+		for i, v := range y {
+			ys[i] = v / sy
+		}
+		y = ys
+	}
+	if sw != 1 {
+		ws := make([]float64, len(weights))
+		for i, w := range weights {
+			ws[i] = w / sw
+		}
+		weights = ws
+	}
+	alpha, beta = linearRegression(x, y, weights, origin)
+	if sy != 1 {
+		alpha *= sy
+	}
+	if sx != 1 || sy != 1 {
+		beta = scaleRegressionSlope(beta, sy, sx)
+	}
+	return alpha, beta
+}
+
+// linearRegression performs the least-squares fit without any rescaling of
+// the data. The caller is responsible for ensuring that the magnitudes of x
+// and y cannot overflow the intermediate sums.
+func linearRegression(x, y, weights []float64, origin bool) (alpha, beta float64) {
 	w := 1.0
 	if origin {
 		var x2Sum, xySum float64
@@ -1078,6 +1126,47 @@ func LinearRegression(x, y, weights []float64, origin bool) (alpha, beta float64
 	beta = cov / xv
 	alpha = yu - beta*xu
 	return alpha, beta
+}
+
+// Factors bounding the magnitude of data for which regression sums can be
+// computed without avoidable overflow or underflow. The bounds account for the
+// products of a weight, an x value and a y value (or of two x values), which
+// at the extreme leaves a margin sufficient for summation over any slice that
+// can be held in memory.
+const (
+	regressionScaleUpper = 1e90
+	regressionScaleLower = 1e-90
+)
+
+// regressionScale returns a power-of-two factor by which the values in v
+// should be divided before forming regression sums, or 1 if no scaling is
+// needed. Out-of-range values are scaled into [1, 2) so that division is
+// exact and squares leave a wide margin for summation.
+func regressionScale(v []float64) float64 {
+	var maxAbs float64
+	for _, val := range v {
+		a := math.Abs(val)
+		if a > maxAbs {
+			maxAbs = a
+		}
+	}
+	if maxAbs == 0 || math.IsInf(maxAbs, 0) {
+		return 1
+	}
+	if maxAbs > regressionScaleUpper || maxAbs < regressionScaleLower {
+		_, exp := math.Frexp(maxAbs)
+		return math.Ldexp(1, exp-1)
+	}
+	return 1
+}
+
+// scaleRegressionSlope returns beta*sy/sx, avoiding avoidable intermediate
+// overflow and underflow in the scale ratio.
+func scaleRegressionSlope(beta, sy, sx float64) float64 {
+	bm, be := math.Frexp(beta)
+	ym, ye := math.Frexp(sy)
+	xm, xe := math.Frexp(sx)
+	return math.Ldexp(bm*ym/xm, be+ye-xe)
 }
 
 // RSquared returns the coefficient of determination defined as
